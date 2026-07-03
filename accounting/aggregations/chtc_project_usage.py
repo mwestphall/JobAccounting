@@ -108,7 +108,7 @@ emit(value);
 """
 
 HAS_SCRIPT_SRC = """
-    if (doc.containsKey("{key}") && doc["{key}.keyword"].size() > 0) {{
+    if (doc.containsKey("{key}") && doc["{key}"].size() > 0) {{
         emit(true);
     }}
 """
@@ -120,8 +120,8 @@ HAS_FIELDS = {
 
 LAST_EXEC_TIME_SRC = r"""
     long last_exec_time = 0;
-    if (doc.containsKey("lastremotewallclocktime") && doc["lastremotewallclocktime.keyword"].size() > 0) {
-        long lrwct = (long)Double.parseDouble(doc["lastremotewallclocktime.keyword"].value);
+    if (doc.containsKey("lastremotewallclocktime") && doc["lastremotewallclocktime"].size() > 0) {
+        long lrwct = (long)Double.parseDouble(doc["lastremotewallclocktime"].value);
         if (lrwct > 0 && lrwct < 3600*24*365) {
             last_exec_time = lrwct;
         }
@@ -144,10 +144,10 @@ CKPTABLE_SCRIPT_SRC = r"""
         doc["SuccessCheckpointExitBySignal"].value) {
         is_ckptable = true;
     } else if (doc.containsKey("WhenToTransferOutput") &&
-        doc["WhenToTransferOutput.keyword"].size() > 0 &&
+        doc["WhenToTransferOutput"].size() > 0 &&
         doc.containsKey("Is_resumable") &&
         doc["Is_resumable"].size() > 0) {
-        is_ckptable = doc["WhenToTransferOutput.keyword"].value == "ON_EXIT_OR_EVICT" && doc["Is_resumable"].value;
+        is_ckptable = doc["WhenToTransferOutput"].value == "ON_EXIT_OR_EVICT" && doc["Is_resumable"].value;
     }
     emit(is_ckptable);
 """
@@ -255,8 +255,8 @@ emit(over)
 ACTIVATION_HOURS_SRC = r"""
 double activation_duration = 0;
 long limit = 1600000000;
-if (doc.containsKey("activationduration") && doc["activationduration.keyword"].size() > 0) {
-    activation_duration = Double.parseDouble(doc["activationduration.keyword"].value);
+if (doc.containsKey("activationduration") && doc["activationduration"].size() > 0) {
+    activation_duration = Double.parseDouble(doc["activationduration"].value);
 }
 if (activation_duration < limit) {
     emit(activation_duration / 3600.0);
@@ -266,8 +266,8 @@ if (activation_duration < limit) {
 ACTIVATION_SETUP_SECONDS_SRC = r"""
 long activation_setup_duration = 0;
 long limit = 1600000000;
-if (doc.containsKey("activationsetupduration") && doc["activationsetupduration.keyword"].size() > 0) {
-    activation_setup_duration = (long)Double.parseDouble(doc["activationsetupduration.keyword"].value);
+if (doc.containsKey("activationsetupduration") && doc["activationsetupduration"].size() > 0) {
+    activation_setup_duration = (long)Double.parseDouble(doc["activationsetupduration"].value);
 }
 if (activation_setup_duration < limit) {
     emit(activation_setup_duration);
@@ -276,8 +276,8 @@ if (activation_setup_duration < limit) {
 
 NON_SHORT_JOB_HOURS_SRC = r"""
     long last_exec_time = 0;
-    //if (doc.containsKey("lastremotewallclocktime") && doc["lastremotewallclocktime.keyword"].size() > 0) {
-    //    long lrwct = (long)Double.parseDouble(doc["lastremotewallclocktime.keyword"].value);
+    //if (doc.containsKey("lastremotewallclocktime") && doc["lastremotewallclocktime"].size() > 0) {
+    //    long lrwct = (long)Double.parseDouble(doc["lastremotewallclocktime"].value);
     //    if (lrwct > 0 && lrwct < 3600*24*365) {
     //        last_exec_time = lrwct;
     //    }
@@ -366,15 +366,15 @@ def get_query(
         use_chtc_projects=False,
         ):
     if use_chtc_projects:
-        project_filter = Q("regexp", chtcprojects__keyword={"value": f"(.*,)?{re.escape(project)}(,.*)?"})
+        project_filter = Q("regexp", chtcprojects={"value": f"(.*,)?{re.escape(project)}(,.*)?"})
     else:
-        project_filter = Q("term", ProjectName__keyword=project)
+        project_filter = Q("term", ProjectName=project)
     query = Search(using=client, index=index) \
             .extra(size=0) \
             .extra(track_scores=False) \
             .extra(track_total_hits=True) \
             .filter(project_filter) \
-            .filter("range", RecordTime={"gte": int(start.timestamp()), "lt": int(end.timestamp())}) \
+            .filter("range", RecordTime={"gte": int(start.timestamp()), "lt": int(end.timestamp()), "format":"epoch_second"}) \
             .query(~Q("terms", JobUniverse=[7, 12]))
 
     runtime_mappings = {
@@ -477,7 +477,7 @@ def get_query(
 
     users_agg = A(
         "terms",
-        field="User.keyword"
+        field="User"
     )
 
     metric_aggs = {}
