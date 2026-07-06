@@ -21,6 +21,7 @@ TEXT_TD_STYLE = "border: 1px solid black; text-align: left"
 
 DEFAULT_COLUMNS = {
      5: "User",
+     7: "AP HTCondor Versions",
     10: "Num Uniq Job Ids",
     20: "All CPU Hours",
     30: "% Good CPU Hours",
@@ -330,6 +331,7 @@ def parse_args() -> argparse.Namespace:
         es_args.add_argument(name, **properties)
 
     parser.add_argument("--project", required=True)
+    parser.add_argument("--user-filter", required=True)
     parser.add_argument("--use-chtc-projects", action="store_true",
                         help="Filter on CHTCProjects instead of ProjectName")
     parser.add_argument("--users", action="store_true",
@@ -360,20 +362,25 @@ def get_query(
         client,
         index,
         project,
+        user,
         start,
         end,
         agg_users=False,
         use_chtc_projects=False,
+        
         ):
     if use_chtc_projects:
         project_filter = Q("regexp", chtcprojects={"value": f"(.*,)?{re.escape(project)}(,.*)?"})
     else:
         project_filter = Q("term", ProjectName=project)
+
+    user_filter = Q("regexp", User=user)
     query = Search(using=client, index=index) \
             .extra(size=0) \
             .extra(track_scores=False) \
             .extra(track_total_hits=True) \
             .filter(project_filter) \
+            .filter(user_filter) \
             .filter("range", RecordTime={"gte": int(start.timestamp()), "lt": int(end.timestamp()), "format":"epoch_second"}) \
             .query(~Q("terms", JobUniverse=[7, 12]))
 
@@ -686,6 +693,13 @@ def get_query(
     )
     metric_aggs["max_job_units"] = max_job_units_agg
 
+    submit_versions_agg = A(
+        "terms",
+        field="SubmitVersion",
+        size=1000,
+    )
+    metric_aggs["submit_versions"] = submit_versions_agg
+
     for agg_name, agg in metric_aggs.items():
         users_agg.metric(agg_name, agg)
         query.aggs.metric(agg_name, agg)
@@ -709,57 +723,58 @@ def summarize_results(res, user: str) -> dict:
     else:
         a = res
     o["User"] = user
+    o["AP HTCondor Versions"] = ", ".join(sorted(b.key for b in a.submit_versions.buckets))
     o["Num Uniq Job Ids"] = jobs
-    o["All CPU Hours"] = a.cpu_hours.value
-    o["% Good CPU Hours"] = 100 * (a.good_cpu_hours.value / a.cpu_hours.value) if a.cpu_hours.value > 0 else 0
-    o["Job Unit Hours"] = a.job_unit_hours.value
-    o["% Ckpt Able"] = 100 * (a.ckptable_jobs.doc_count / jobs)
-    o["% Rm'd Jobs"] = 100 * (a.rm_jobs.doc_count / jobs)
-    o["Total Files Xferd"] = a.files_transferred.value
-    o["OSDF Files Xferd"] = a.osdf_files_transferred.value
-    o["% OSDF Files"] = a.osdf_files_transferred.value / a.files_transferred.value if a.files_transferred.value > 0 else 0
-    o["% OSDF Bytes"] = a.osdf_gb_transferred.value / a.gb_transferred.value if a.gb_transferred.value > 0 else 0
+    # o["All CPU Hours"] = a.cpu_hours.value
+    # o["% Good CPU Hours"] = 100 * (a.good_cpu_hours.value / a.cpu_hours.value) if a.cpu_hours.value > 0 else 0
+    # o["Job Unit Hours"] = a.job_unit_hours.value
+    # o["% Ckpt Able"] = 100 * (a.ckptable_jobs.doc_count / jobs)
+    # o["% Rm'd Jobs"] = 100 * (a.rm_jobs.doc_count / jobs)
+    # o["Total Files Xferd"] = a.files_transferred.value
+    # o["OSDF Files Xferd"] = a.osdf_files_transferred.value
+    # o["% OSDF Files"] = a.osdf_files_transferred.value / a.files_transferred.value if a.files_transferred.value > 0 else 0
+    # o["% OSDF Bytes"] = a.osdf_gb_transferred.value / a.gb_transferred.value if a.gb_transferred.value > 0 else 0
     o["Shadw Starts / Job Id"] = a.shadow_starts.value / jobs
     o["Exec Atts / Shadw Start"] = a.job_starts.value / a.shadow_starts.value if a.shadow_starts.value > 0 else 0
     o["Holds / Job Id"] = a.holds.value / jobs
-    o["% Short Jobs"] = 100 * (a.short_jobs.doc_count / jobs)
-    o["% Jobs w/>1 Exec Att"] = 100 * (a.multi_start_jobs.doc_count / jobs)
+    # o["% Short Jobs"] = 100 * (a.short_jobs.doc_count / jobs)
+    # o["% Jobs w/>1 Exec Att"] = 100 * (a.multi_start_jobs.doc_count / jobs)
     o["% Jobs w/1+ Holds"] = 100 * (a.held_jobs.doc_count / jobs)
-    o["% Jobs Over Rqst Disk"] = 100 * (a.jobs_over_request_disk.doc_count / jobs)
-    o["% Jobs using S'ty"] = 100 * (a.jobs_using_singularity.doc_count / jobs)
-    o["Mean Actv Hrs"] = a.activation_hours.value
-    o["Mean Setup Secs"] = a.activation_setup_seconds.value
-    o["Min Hrs"] = a.non_short_jobs_stats.min
-    o["25% Hrs"] = a.non_short_jobs_pcts.values["25.0"]
-    o["Med Hrs"] = a.non_short_jobs_pcts.values["50.0"]
-    o["75% Hrs"] = a.non_short_jobs_pcts.values["75.0"]
-    o["95% Hrs"] = a.non_short_jobs_pcts.values["95.0"]
-    o["Max Hrs"] = a.non_short_jobs_stats.max
-    o["Mean Hrs"] = a.non_short_jobs_stats.avg
-    o["Std Hrs"] = a.non_short_jobs_stats.std_deviation
-    o["Input Files / Exec Att"] = a.input_files_transferred.value / a.job_starts.value if a.job_starts.value > 0 else 0
-    o["Output Files / Job"] = a.output_files_transferred.value / jobs
+    # o["% Jobs Over Rqst Disk"] = 100 * (a.jobs_over_request_disk.doc_count / jobs)
+    # o["% Jobs using S'ty"] = 100 * (a.jobs_using_singularity.doc_count / jobs)
+    # o["Mean Actv Hrs"] = a.activation_hours.value
+    # o["Mean Setup Secs"] = a.activation_setup_seconds.value
+    # o["Min Hrs"] = a.non_short_jobs_stats.min
+    # o["25% Hrs"] = a.non_short_jobs_pcts.values["25.0"]
+    # o["Med Hrs"] = a.non_short_jobs_pcts.values["50.0"]
+    # o["75% Hrs"] = a.non_short_jobs_pcts.values["75.0"]
+    # o["95% Hrs"] = a.non_short_jobs_pcts.values["95.0"]
+    # o["Max Hrs"] = a.non_short_jobs_stats.max
+    # o["Mean Hrs"] = a.non_short_jobs_stats.avg
+    # o["Std Hrs"] = a.non_short_jobs_stats.std_deviation
+    #o["Input Files / Exec Att"] = a.input_files_transferred.value / a.job_starts.value if a.job_starts.value > 0 else 0
+    #o["Output Files / Job"] = a.output_files_transferred.value / jobs
     # o["Good CPU Hours"] = a.good_cpu_hours.value
-    o["CPU Hours / Bad Exec Att"] = max(a.cpu_hours.value - a.good_cpu_hours.value, 0) / max(a.job_starts.value - jobs, 1)
+    # o["CPU Hours / Bad Exec Att"] = max(a.cpu_hours.value - a.good_cpu_hours.value, 0) / max(a.job_starts.value - jobs, 1)
     # o["Num Exec Atts"] = a.job_starts.value
     # o["Num Shadw Starts"] = a.shadow_starts.value
     # o["Num Job Holds"] = a.holds.value
     # o["Num Rm'd Jobs"] = a.rm_jobs.doc_count
-    o["Num DAG Node Jobs"] = a.dag_node_jobs.doc_count
+    #o["Num DAG Node Jobs"] = a.dag_node_jobs.doc_count
     # o["Num Jobs w/>1 Exec Att"] = a.multi_start_jobs.doc_count
     # o["Num Jobs w>1+ Holds"] = a.held_jobs.doc_count
-    o["Num Jobs Over Rqst Disk"] = a.jobs_over_request_disk.doc_count
+    #o["Num Jobs Over Rqst Disk"] = a.jobs_over_request_disk.doc_count
     # o["Num Short Jobs"] = a.short_jobs.doc_count
-    o["Num Ckpt Able Jobs"] = a.ckptable_jobs.doc_count
-    o["Num S'ty Jobs"] = a.jobs_using_singularity.doc_count
-    o["Max Rqst Mem MB"] = a.max_request_memory.value
-    o["Med Used Mem MB"] = a.med_used_memory.values["50.0"]
-    o["Max Used Mem MB"] = a.max_used_memory.value
-    o["Max Rqst Disk GB"] = a.max_request_disk.value / (1000**2)
-    o["Max Used Disk GB"] = a.max_used_disk.value / (1000**2)
-    o["Max Rqst Cpus"] = a.max_request_cpus.value
-    o["Med Job Units"] = a.med_job_units.values["50.0"]
-    o["Max Job Units"] = a.max_job_units.value
+    # o["Num Ckpt Able Jobs"] = a.ckptable_jobs.doc_count
+    # o["Num S'ty Jobs"] = a.jobs_using_singularity.doc_count
+    # o["Max Rqst Mem MB"] = a.max_request_memory.value
+    # o["Med Used Mem MB"] = a.med_used_memory.values["50.0"]
+    # o["Max Used Mem MB"] = a.max_used_memory.value
+    # o["Max Rqst Disk GB"] = a.max_request_disk.value / (1000**2)
+    # o["Max Used Disk GB"] = a.max_used_disk.value / (1000**2)
+    # o["Max Rqst Cpus"] = a.max_request_cpus.value
+    # o["Med Job Units"] = a.med_job_units.values["50.0"]
+    # o["Max Job Units"] = a.max_job_units.value
     return o
 
 
@@ -789,6 +804,7 @@ def get_html(summary: dict, sort_col="Num Uniq Job Ids") -> str:
     def get_fmt(col: str):
         custom_fmts = {
             "User":       break_user,
+            "AP HTCondor Versions": lambda x: f"""<td style="{TEXT_TD_STYLE};">{x}</td>""",
             "Min Hrs":    hhmm,
             "25% Hrs":    hhmm,
             "Med Hrs":    hhmm,
@@ -825,59 +841,17 @@ def get_html(summary: dict, sort_col="Num Uniq Job Ids") -> str:
 
     def get_legend():
         custom_items = {}
-        custom_items["Num Uniq Job Ids"] = "Number of unique job ids across all execution attempts"
-        custom_items["All CPU Hours"]    = "Total CPU hours for all execution attempts, including preemption and removal"
-        custom_items["% Good CPU Hours"] = "Good CPU Hours per All CPU Hours, as a percentage"
-        custom_items["Good CPU Hours"]   = "Total CPU hours for execution attempts that ran to completion"
-        custom_items["Job Units"]        = "The minimum number of base job units required to satisfy a job's resource requirements. The base job unit is 1 CPU, 4 GB memory, and 4 GB disk"
-        custom_items["Job Unit Hours"]   = """Job units multiplied by total wallclock hours, like "All CPU Hours" but using "Job Units" instead of CPUs"""
-        custom_items["Med Job Units"]    = "Median number of job units requested by the submitted jobs"
-        custom_items["Max Job Units"]    = "Maximum number of job units requested by a submitted job"
-        custom_items["Max Rqst Mem MB"]  = "Maximum memory requested across all submitted jobs in MB"
-        custom_items["Max Used Mem MB"]  = "Maximum measured memory usage across all submitted jobs' last execution attempts in MB"
-        custom_items["Max Rqst Cpus"]    = "Maximum number of CPUs requested across all submitted jobs"
+        custom_items["AP HTCondor Versions"] = "Distinct AP HTCondor Versions used to submit the jobs"
+        custom_items["Num Uniq Job Ids"] = "Number of unique job ids across all execution attempts. Expect 240 jobs/day"
+        # custom_items["All CPU Hours"]    = "Total CPU hours for all execution attempts, including preemption and removal"
+        # custom_items["% Good CPU Hours"] = "Good CPU Hours per All CPU Hours, as a percentage"
+        # custom_items["Job Unit Hours"]   = """Job units multiplied by total wallclock hours, like "All CPU Hours" but using "Job Units" instead of CPUs"""
 
-        custom_items["Num Shadw Starts"] = "Total times a condor_shadow was spawned across all submitted jobs (excluding Local and Scheduler Universe jobs)"
-        custom_items["Num Exec Atts"]    = "Total number of execution attempts (excluding Local and Scheduler Universe jobs)"
-        custom_items["Num Rm'd Jobs"]    = "Number of jobs that were removed from the queue instead of allowing to complete"
-        custom_items["Num Short Jobs"]   = "Number of execution attempts that completed in less than 60 seconds"
-        custom_items["Num Jobs w/>1 Exec Att"] = "Number of unique jobs that were executed more than once"
-        custom_items["Num Jobs Over Rqst Disk"] = "Number of unique jobs that went over their requested disk space"
-        custom_items["Num Ckpt Able Jobs"] = "Number of unique jobs that may be using user-level checkpointing"
-
-        custom_items["% Rm'd Jobs"] = "Percent of Num Uniq Job Ids that were removed"
-        custom_items["Total Files Xferd"] = "Total files transferred (input and output) across all transfer protocols and execution attempts"
-        custom_items["OSDF Files Xferd"] = "Total files transferred using the OSDF (f.k.a. Stash) transfer plugin. A dash (-) in this column means that no APs associated with this data had the capability to transfer files with the OSDF, whereas a zero (0) means that no OSDF file transfers occurred (though OSDF file transfers were possible)."
-        custom_items["% OSDF Files"] = "Percent of all transferred files that were transferred using the OSDF plugin"
-        custom_items["% OSDF Bytes"] = "Percent of all transferred bytes that were transferred using the OSDF plugin"
         custom_items["Shadw Starts / Job Id"]   = "Num Shadw Starts per Num Uniq Job Ids"
         custom_items["Exec Atts / Shadw Start"] = "Num Exec Atts per Num Shadw Starts"
         custom_items["Holds / Job Id"] = "Num Job Holds per Num Uniq Job Ids"
 
-        custom_items["% Short Jobs"] = "Percent of Num Uniq Job Ids that were short jobs"
-        custom_items["% Jobs w/>1 Exec Att"] = "Percent of Num Uniq Job Ids that had more than one execution attempt"
         custom_items["% Jobs w/1+ Holds"] = "Percent of Num Uniq Job Ids that had one or more jobs go on hold"
-        custom_items["% Jobs Over Rqst Disk"] = "Percent of Num Uniq Job Ids that went over their requested disk space"
-        custom_items["% Jobs using S'ty"] = "Percent of Num Uniq Job Ids that requested to run inside a Singularity image"
-        custom_items["% Ckpt Able"] = "Percent of Num Uniq Job Ids that may be using user-level checkpointing"
-
-        custom_items["Mean Actv Hrs"] = "Mean slot activation time (in hours)"
-        custom_items["Mean Setup Secs"] = "Mean slot activation setup time (in seconds). The slot activation setup time is the duration from when a shadow sends a claim activation to when the shadow is told that a job's executable is running."
-
-        custom_items["Min/25%/Median/75%/Max/Mean/Std Hrs"] = "Final execution wallclock hours that a non-short job (Min-Max) or jobs (Mean/Std) ran for (excluding Short jobs, excluding Local and Scheduler Universe jobs)"
-
-        custom_items["Input Files / Exec Att"] = "Number of files (all protocols) sent as part of the input sandbox per job start"
-        custom_items["Input MB / Exec Att"] = "Average size (in MB) of input sandboxes"
-        custom_items["Input MB / File"] = "Average size of file in input sandboxes"
-
-        custom_items["Output Files / Job"] = "Number of files transferred back to the access point (and other output locations) per (completed) job"
-        custom_items["Output MB / Job"] = "Average size (in MB) of output sandboxes"
-        custom_items["Output MB / File"] = "Average size of file in output sandboxes"
-
-        custom_items["CPU Hours / Bad Exec Att"] = "Average CPU Hours used in a non-final execution attempt"
-
-        custom_items["Med Used Mem MB"]  = "Median measured memory usage across all submitted jobs' last execution attempts in MB"
-        custom_items["Max Rqst/Used Disk GB"] = "Maximum requested/used disk space across all submittted jobs' last execution attempts in GB"
         return custom_items
 
     html = []
@@ -959,7 +933,7 @@ def main():
     if args.end is None:
         args.end = args.start + timedelta(days=1)
     days = (args.end - args.start).days
-    email_subject = f"{days}-day CHTC Usage Report for {args.project} starting {args.start.strftime(r'%Y-%m-%d')}"
+    email_subject = f"{days}-day {args.subject} starting {args.start.strftime(r'%Y-%m-%d')}"
 
     if not es_args.get("es_timeout"):
         es_args["es_timeout"] = 60 + int(10 * (days**0.75))
@@ -971,6 +945,7 @@ def main():
         client=es,
         index=index,
         project=args.project,
+        user=args.user_filter,
         start=args.start,
         end=args.end,
         agg_users=args.users,

@@ -99,6 +99,7 @@ EMAIL_ARGS = {
     "--smtp-server": {},
     "--smtp-username": {},
     "--smtp-password-file": {"type": Path},
+    "--subject": {"dest": "subject", "default": ""}
 }
 
 ELASTICSEARCH_ARGS = {
